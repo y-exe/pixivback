@@ -123,6 +123,77 @@ app.get("/api/check", async (c) => {
 });
 
 // pixiv 作品ID 1件のミラー復旧 (SSE: hit/wayback/done を順次送信)
+// /api/recover: 同一IDの検索を合流し、完了分は30分キャッシュする。
+// 複数ユーザーが同じ作品を検索しても上流へは1回の検索しか飛ばない
+type RecoverEvent = { ev: "hit" | "wayback" | "done"; data: unknown };
+type RecoverEntry = {
+  log: RecoverEvent[];
+  waiters: Set<(e: RecoverEvent) => void>;
+  finished: boolean;
+  at: number;
+  expiresAt: number;
+};
+const recoverEntries = new Map<string, RecoverEntry>();
+const RECOVER_TTL = 30 * 60_000;
+
+function sweepRecover() {
+  const now = Date.now();
+  for (const [k, e] of recoverEntries) {
+    const dead = e.finished ? e.expiresAt <= now : now - e.at > 3 * 60_000;
+    if (dead) recoverEntries.delete(k);
+  }
+  // 異常に増えたら古い完了分から落とす (Mapの無限成長防止)
+  if (recoverEntries.size <= 1024) return;
+  const finished = [...recoverEntries.entries()]
+    .filter(([, e]) => e.finished)
+    .sort((a, b) => a[1].at - b[1].at);
+  for (const [k] of finished) {
+    if (recoverEntries.size <= 1024) break;
+    recoverEntries.delete(k);
+  }
+}
+
+/** IDの検索エントリを取得 (無ければ検索を開始する)。実行中の検索には途中参加できる */
+function recoverEntry(id: string): RecoverEntry {
+  sweepRecover();
+  const existing = recoverEntries.get(id);
+  if (existing) return existing;
+  const entry: RecoverEntry = {
+    log: [],
+    waiters: new Set(),
+    finished: false,
+    at: Date.now(),
+    expiresAt: 0,
+  };
+  recoverEntries.set(id, entry);
+  const push = (ev: RecoverEvent["ev"], data: unknown) => {
+    if (entry.finished) return;
+    const item: RecoverEvent = { ev, data };
+    entry.log.push(item);
+    if (ev === "done") entry.finished = true;
+    for (const w of entry.waiters) w(item);
+    if (ev === "done") entry.waiters.clear();
+  };
+  recoverPixivStream(
+    id,
+    {
+      onHit: (hit) => push("hit", hit),
+      onWayback: (snapshots) => {
+        if (snapshots.length) push("wayback", snapshots);
+      },
+      onDone: (errors) => {
+        entry.expiresAt = Date.now() + RECOVER_TTL;
+        push("done", { errors });
+      },
+    },
+    { waitWayback: false },
+  ).catch((e) => {
+    entry.expiresAt = Date.now() + RECOVER_TTL;
+    push("done", { errors: [e instanceof Error ? e.message : String(e)] });
+  });
+  return entry;
+}
+
 app.get("/api/recover", (c) => {
   const id = c.req.query("id") ?? "";
   if (!/^\d+$/.test(id)) return c.json({ error: "作品IDが不正です" }, 400);
@@ -134,17 +205,20 @@ app.get("/api/recover", (c) => {
         stream.writeSSE({ event, data: JSON.stringify(data) }).then(() => undefined),
       );
     };
-    try {
-      await recoverPixivStream(id, {
-        onHit: (hit) => send("hit", hit),
-        onWayback: (snapshots) => send("wayback", snapshots),
-        onDone: (errors) => send("done", { errors }),
-      });
+    const entry = recoverEntry(id);
+    // 開始済みの検索に途中参加する (記録済みイベントを再生してから以降を購読)
+    for (const item of entry.log) send(item.ev, item.data);
+    if (entry.finished) {
       await tail;
-    } catch (e) {
-      send("done", { errors: [e instanceof Error ? e.message : String(e)] });
-      await tail;
+      return;
     }
+    await new Promise<void>((resolve) => {
+      entry.waiters.add((item) => {
+        send(item.ev, item.data);
+        if (item.ev === "done") resolve();
+      });
+    });
+    await tail;
   });
 });
 

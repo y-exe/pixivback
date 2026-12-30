@@ -111,7 +111,17 @@ export interface RecoverEvents {
   onDone?: (errors: string[]) => void;
 }
 
-export async function recoverPixivStream(pixivId: string, events: RecoverEvents): Promise<void> {
+export interface RecoverOptions {
+  /** false で Wayback の完了を待たない (Web 経路用。フロントは wayback イベントを未使用) */
+  waitWayback?: boolean;
+}
+
+export async function recoverPixivStream(
+  pixivId: string,
+  events: RecoverEvents,
+  opts: RecoverOptions = {},
+): Promise<void> {
+  const waitWayback = opts.waitWayback !== false;
   const errors: string[] = [];
   const hits: MirrorHit[] = [];
   const seenUrls = new Set<string>();
@@ -129,6 +139,27 @@ export async function recoverPixivStream(pixivId: string, events: RecoverEvents)
   const hitSites = new Set<string>();
   // 段1で失敗したサイト (エラー行の重複を避けるために段2では黙って再試行する)
   const stage1Failed = new Set<string>();
+
+  // 段2: md5クロス検索。md5が判明した時点で段1の完了を待たずに先行開始する
+  // (最も遅いサイトの完了を待つとdoneがその分だけ遅くなるため)。
+  // 開始時点でヒット済みのサイトだけ除外し、後発ヒットの重複は emitHit が排除する
+  type CrossResult = PromiseSettledResult<{
+    p: Provider;
+    results: PromiseSettledResult<MirrorHit[] | null>[];
+  }>[];
+  let crossPromise: Promise<CrossResult> | null = null;
+  let crossTimer: ReturnType<typeof setTimeout> | null = null;
+  const startCross = () => {
+    if (crossPromise) return;
+    const list = md5s.slice();
+    const crossSites = providers.filter((p) => !hitSites.has(p.site));
+    crossPromise = Promise.allSettled(
+      crossSites.map(async (p) => ({
+        p,
+        results: await Promise.allSettled(list.map((md5) => withCap(p.byMd5(md5)))),
+      })),
+    );
+  };
 
   // pixivID検索: 各サイトの完了時点でヒットを通知する (全サイト待ちではない)
   const stage1Jobs = providers.map(async (p) => {
@@ -149,6 +180,12 @@ export async function recoverPixivStream(pixivId: string, events: RecoverEvents)
         ) {
           seenMd5.add(h.md5);
           md5s.push(h.md5);
+          if (!crossPromise && crossTimer === null) {
+            crossTimer = setTimeout(() => {
+              crossTimer = null;
+              startCross();
+            }, 250);
+          }
         }
       }
     } catch (e) {
@@ -166,30 +203,36 @@ export async function recoverPixivStream(pixivId: string, events: RecoverEvents)
       errors.push(`wayback: ${friendlyErr(e)}`);
     });
 
-  await Promise.allSettled([Promise.all(stage1Jobs), waybackJob]);
-
-  // 段2: md5クロス検索 (段1の結果にのみ依存)。エラーはサイト単位で1行にまとめる
-  const crossSites = providers.filter((p) => !hitSites.has(p.site));
-  const cross = await Promise.allSettled(
-    crossSites.map(async (p) => ({
-      p,
-      results: await Promise.allSettled(md5s.map((md5) => withCap(p.byMd5(md5)))),
-    })),
-  );
-  for (const s of cross) {
-    if (s.status !== "fulfilled") continue;
-    let firstErr: string | null = null;
-    for (const r of s.value.results) {
-      if (r.status === "fulfilled" && r.value !== null) {
-        for (const h of r.value) emitHit(h);
-      } else if (r.status === "rejected" && firstErr === null) {
-        firstErr = friendlyErr(r.reason);
+  // 段1完了時にまだクロス検索が始まっていなければ開始し、その完了も待つ
+  const stage2 = Promise.all(stage1Jobs).then(async () => {
+    if (crossTimer !== null) {
+      clearTimeout(crossTimer);
+      crossTimer = null;
+    }
+    startCross();
+    const cross = await crossPromise;
+    if (!cross) return;
+    // エラーはサイト単位で1行にまとめる
+    for (const s of cross) {
+      if (s.status !== "fulfilled") continue;
+      let firstErr: string | null = null;
+      for (const r of s.value.results) {
+        if (r.status === "fulfilled" && r.value !== null) {
+          for (const h of r.value) emitHit(h);
+        } else if (r.status === "rejected" && firstErr === null) {
+          firstErr = friendlyErr(r.reason);
+        }
+      }
+      if (firstErr !== null && !stage1Failed.has(s.value.p.site)) {
+        errors.push(`${s.value.p.site} (md5検索): ${firstErr}`);
       }
     }
-    if (firstErr !== null && !stage1Failed.has(s.value.p.site)) {
-      errors.push(`${s.value.p.site} (md5検索): ${firstErr}`);
-    }
-  }
+  });
+
+  // wayback は Web 経路では done を引き延ばすだけなので待たない (CLI系は従来通り待つ)
+  const waits: Promise<unknown>[] = [stage2];
+  if (waitWayback) waits.push(waybackJob);
+  await Promise.allSettled(waits);
 
   events.onDone?.(errors);
 }

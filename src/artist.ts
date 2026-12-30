@@ -50,17 +50,26 @@ async function saveDisk(): Promise<void> {
   await Bun.write(diskPath, JSON.stringify(out));
 }
 
-// danbooru は同時アクセスで429になるため、解決は直列+最小間隔で処理する
-const DANBOORU_GAP = 1_200;
+// danbooru は同時アクセスで429になるため、解決は直列+最小間隔で処理する。
+// 極端な同時アクセスで待ちが無限に伸びるのを防ぐため、深すぎるキューは切り捨てる
+const DANBOORU_GAP = 600;
+const DANBOORU_MAX_PENDING = 300;
 let queue: Promise<unknown> = Promise.resolve();
+let pending = 0;
 function enqueue<T>(fn: () => Promise<T>): Promise<T> {
+  if (pending > DANBOORU_MAX_PENDING) {
+    return Promise.reject(new Error("作者解決が混み合っているためスキップ"));
+  }
+  pending++;
   const p = queue.then(fn, fn) as Promise<T>;
   const gap = new Promise<void>((r) => setTimeout(r, DANBOORU_GAP));
   queue = p.then(
     () => gap,
     () => gap,
   );
-  return p;
+  return p.finally(() => {
+    pending--;
+  }) as Promise<T>;
 }
 
 /** 作者タグのdanbooru投稿 → 出典pixiv作品 → 作者のpixivユーザーIDから解決 */
