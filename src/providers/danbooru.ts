@@ -37,7 +37,7 @@ interface DanbooruPost {
 /** Danbooru系API (posts.json) を話すサイト用のプロバイダを作る */
 export function danbooruProvider(site: string, base: string) {
   async function search(tags: string, attempt = 0): Promise<DanbooruPost[]> {
-    const url = `${base}/posts.json?tags=${encodeURIComponent(tags)}&limit=20&only=id,file_url,large_file_url,preview_file_url,media_asset,image_width,image_height,tag_string_artist,source`;
+    const url = `${base}/posts.json?tags=${encodeURIComponent(tags)}&limit=20&only=id,file_url,large_file_url,preview_file_url,media_asset,image_width,image_height,tag_string_artist,source,created_at`;
     const res = await fetch(url, {
       headers: danbooruHeaders(),
       signal: AbortSignal.timeout(60_000),
