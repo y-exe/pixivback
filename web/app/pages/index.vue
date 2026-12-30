@@ -73,7 +73,7 @@ function openLightbox(c: ImgCandidate) {
 
       <form class="flex flex-col gap-3 rounded-2xl bg-card p-[18px]" @submit.prevent="check">
         <div class="flex flex-col gap-1.5">
-          <label for="bm-url" class="text-center text-[12px] font-semibold text-muted">PixivのブックマークURL (公開ブックマークのみ対応)</label>
+          <label for="bm-url" class="text-center text-[12px] font-semibold text-muted">Pixivの公開ブックマークページURL (非公開は対応してません)</label>
           <div class="relative">
             <input
               id="bm-url"
@@ -85,7 +85,7 @@ function openLightbox(c: ImgCandidate) {
             >
             <button
               type="button"
-              class="absolute right-[7px] top-1/2 flex size-[34px] -translate-y-1/2 items-center justify-center rounded-[9px] border-[1.5px] border-border bg-bg p-0 font-bold text-fg transition-colors hover:border-accent hover:bg-accent-soft hover:text-accent"
+              class="absolute right-[7px] top-1/2 flex size-[34px] -translate-y-1/2 items-center justify-center rounded-[9px] border-[1.5px] border-border bg-bg p-0 font-bold text-fg transition-colors hover:border-fg"
               title="クリップボードから貼り付け"
               aria-label="クリップボードから貼り付け"
               @click="pasteUrl"
