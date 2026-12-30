@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+/* 白背景 × 黒。旧 main.css の変数をテーマに移行 */
+@theme {
+  --color-fg: #111111;
+  --color-bg: #ffffff;
+  --color-muted: #70757f;
+  --color-border: #e6e8ec;
+  --color-card: #f6f7f9;
+  --color-accent: #3b6cf6;
+  --color-accent-soft: #eef2ff;
+  --color-danger: #dc2626;
+  --color-warn: #b45309;
+  --font-sans: "Noto Sans JP", "Segoe UI", "Hiragino Sans", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  /* 数字と日本語を同じフォントに揃える (見出しの「6」が大きく見えるのを防ぐ) */
+  --font-jp: "Noto Sans JP", "Yu Gothic UI", "Hiragino Sans", sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-bg font-sans text-fg antialiased;
+    font-size: 15px;
+    line-height: 1.7;
+  }
+  a {
+    color: var(--color-accent);
+  }
+  a:hover {
+    text-decoration: underline;
+  }
+}

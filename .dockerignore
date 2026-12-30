@@ -1,0 +1,11 @@
+node_modules
+web/node_modules
+web/.nuxt
+web/.output
+web/.data
+web/dist
+.cache
+.env
+*.local
+.git
+.github
