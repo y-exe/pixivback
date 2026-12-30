@@ -18,31 +18,57 @@ export function useRecovery() {
 
   /** /api/recover (SSE) を受けて slot を順次更新 */
   async function recover(slotIndex: number, pixivId: string, signal: AbortSignal) {
-    const res = await fetch(`/api/recover?id=${pixivId}`, { signal });
-    if (!res.ok || !res.body) throw new Error(`ストリームを開けませんでした (HTTP ${res.status})`);
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const chunks = buf.split("\n\n");
-      buf = chunks.pop() ?? "";
-      for (const chunk of chunks) {
-        const event = chunk.match(/^event: (.+)$/m)?.[1];
-        const dataLine = chunk.match(/^data: (.+)$/m)?.[1];
-        if (!event || !dataLine) continue;
-        const payload = JSON.parse(dataLine) as MirrorHit & { errors?: string[] };
-        const slot = results.value[slotIndex];
-        if (!slot) continue;
-        if (event === "hit" && !slot.mirrors.some((m) => m.postUrl === payload.postUrl)) {
-          results.value[slotIndex] = { ...slot, mirrors: [...slot.mirrors, payload] };
-          if (payload.artist) ensureArtist(payload.artist);
-        } else if (event === "done") {
-          results.value[slotIndex] = { ...slot, errors: payload.errors ?? [], done: true };
+    // スロット個別の中断用。25秒で見つからなければ打ち切り、新しい検索開始時は外側signalでも中断する
+    const ctl = new AbortController();
+    const onAbort = () => ctl.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    // 10秒で何も見つかっていなければ失敗表示に切り替える (検索自体はさらに15秒続ける)
+    const tFail = setTimeout(() => {
+      if (signal.aborted) return;
+      const s = results.value[slotIndex];
+      if (s && !s.done && s.mirrors.length === 0) results.value[slotIndex] = { ...s, fail: true };
+    }, 10_000);
+    // 25秒でそれでも見つからなければ検索を打ち切って確定する
+    const tStop = setTimeout(() => {
+      if (signal.aborted) return;
+      const s = results.value[slotIndex];
+      if (s && !s.done && s.mirrors.length === 0) {
+        results.value[slotIndex] = { ...s, done: true };
+        ctl.abort();
+      }
+    }, 25_000);
+    try {
+      const res = await fetch(`/api/recover?id=${pixivId}`, { signal: ctl.signal });
+      if (!res.ok || !res.body) throw new Error(`ストリームを開けませんでした (HTTP ${res.status})`);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const chunks = buf.split("\n\n");
+        buf = chunks.pop() ?? "";
+        for (const chunk of chunks) {
+          const event = chunk.match(/^event: (.+)$/m)?.[1];
+          const dataLine = chunk.match(/^data: (.+)$/m)?.[1];
+          if (!event || !dataLine) continue;
+          const payload = JSON.parse(dataLine) as MirrorHit & { errors?: string[] };
+          const slot = results.value[slotIndex];
+          if (!slot) continue;
+          if (event === "hit" && !slot.mirrors.some((m) => m.postUrl === payload.postUrl)) {
+            // ヒットが出たら仮失敗表示は解除する
+            results.value[slotIndex] = { ...slot, fail: false, mirrors: [...slot.mirrors, payload] };
+            if (payload.artist) ensureArtist(payload.artist);
+          } else if (event === "done") {
+            results.value[slotIndex] = { ...slot, errors: payload.errors ?? [], done: true };
+          }
         }
       }
+    } finally {
+      clearTimeout(tFail);
+      clearTimeout(tStop);
+      signal.removeEventListener("abort", onAbort);
     }
     const slot = results.value[slotIndex];
     if (slot && !slot.done) results.value[slotIndex] = { ...slot, done: true };

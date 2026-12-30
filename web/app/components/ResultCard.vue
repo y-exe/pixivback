@@ -87,7 +87,14 @@ const hideLogo = (e: Event) => {
       </span>
     </div>
 
-    <p v-if="!r.mirrors.length && !r.done" class="mx-3.5 mb-1 mt-3.5 flex items-center gap-2 text-[13px] text-muted">
+    <!-- 10秒で見つからなければ一旦失敗表示にする (裏ではさらに15秒検索して、ヒットしたら解除) -->
+    <p v-if="!r.mirrors.length && r.fail && !r.done" class="mx-3.5 mb-1 mt-3.5 text-[13px] text-muted">
+      ミラーは見つかりませんでした
+      <span class="ml-1 inline-flex items-center gap-1.5 text-[12px] opacity-70">
+        <span class="size-3 animate-spin rounded-full border-2 border-border border-t-accent" /> さらに検索中...
+      </span>
+    </p>
+    <p v-else-if="!r.mirrors.length && !r.done" class="mx-3.5 mb-1 mt-3.5 flex items-center gap-2 text-[13px] text-muted">
       <span class="size-3.5 animate-spin rounded-full border-2 border-border border-t-accent" /> ミラーを検索中...
     </p>
 

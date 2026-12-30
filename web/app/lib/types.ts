@@ -35,6 +35,8 @@ export interface Slot {
   loadedUrl: string | null;
   mirrors: MirrorHit[];
   errors: string[];
+  /** 10秒経過時の仮失敗表示。その後の検索でヒットしたら解除する */
+  fail?: boolean;
 }
 
 /** カードに表示できる画像候補 */
