@@ -48,4 +48,14 @@ export default [
     files: ["app/pages/**/*.vue"],
     rules: { "vue/multi-word-component-names": "off" },
   },
+  {
+    // public/ の素のJSはブラウザで動くスニペット (dataLayer は gtag.js が作るグローバル)
+    files: ["public/**/*.js"],
+    languageOptions: {
+      globals: {
+        window: "readonly",
+        dataLayer: "writable",
+      },
+    },
+  },
 ];

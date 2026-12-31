@@ -14,11 +14,9 @@ export default defineNuxtConfig({
       htmlAttrs: { lang: "ja" },
       title: "Pixiv削除済みブックマーク復旧ツール",
       script: [
+        // gtag初期化は外部ファイル (CSPのscript-srcから'unsafe-inline'を外すため)
+        { src: "/gtag-init.js" },
         { src: "https://www.googletagmanager.com/gtag/js?id=GTM-P9ZSXZRM", async: true },
-        {
-          innerHTML:
-            "window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(arguments);}gtag('js', new Date());gtag('config', 'GTM-P9ZSXZRM');",
-        },
       ],
       link: [
         // Google Fonts (Noto Sans JP)。あらかじめ接続しておいてフォント読み込みを速くする

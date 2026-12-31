@@ -58,7 +58,8 @@ export function idLine(r: Slot): { label: string; href: string } {
 export function avatarSrcOf(r: Slot): string | null {
   const u = artistOf(r).info?.avatar;
   if (!u) return null;
-  return /pximg\.net/.test(u) ? imgProxy(u) : u;
+  // 全て /api/img 経由に統一 (CSPのimg-srcを'self'主体に保つため)
+  return imgProxy(u);
 }
 
 /** ヘッダー右上のロゴ (元URLのpixiv + 出典URL) */

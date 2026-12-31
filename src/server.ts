@@ -12,17 +12,58 @@ import { rateLimit } from "./ratelimit";
 
 const app = new Hono();
 
-// --- セキュリティヘッダー (全レスポンスに付与) ---
+// --- セキュリティヘッダー (CSPのみオリジンで付与。XCTO/XFO/Referrer/HSTSはVPSのnginxで統一付与) ---
+// Nuxtの生成HTMLにはimportmapのインラインscriptがある。'unsafe-inline'を避けるため、
+// 生成HTMLからインラインscriptの中身を抽出してsha256ハッシュで許可する
+// (ビルドごとに中身が変わるため、初回アクセス時に集計して以降はキャッシュする)。
+const STATIC_DIR = "web/.output/public";
+
+async function collectInlineScriptHashes(): Promise<string[]> {
+  const hashes = new Set<string>();
+  try {
+    for (const rel of new Bun.Glob("**/*.html").scanSync({ cwd: STATIC_DIR })) {
+      const html = await Bun.file(`${STATIC_DIR}/${rel}`).text();
+      for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+        const attrs = m[1] ?? "";
+        // 外部読み込みのscriptとJSONペイロード (実行されないデータブロック) は対象外
+        if (/\bsrc\s*=/i.test(attrs)) continue;
+        if (/type\s*=\s*["']?application\/json/i.test(attrs)) continue;
+        hashes.add(
+          `'sha256-${new Bun.CryptoHasher("sha256").update(m[2] ?? "").digest("base64")}'`,
+        );
+      }
+    }
+  } catch {
+    // 生成物が無い環境 (API単体での起動など) ではハッシュ無しで続行
+  }
+  return [...hashes];
+}
+
+let cspCache: Promise<string> | null = null;
+function csp(): Promise<string> {
+  if (cspCache === null) {
+    cspCache = collectInlineScriptHashes().then((hashes) =>
+      [
+        "default-src 'self'",
+        // 画像は基本 /api/img プロキシ経由。例外は未収録サイトのfavicon (Googleのfaviconサービスを直読み)
+        "img-src 'self' https://www.google.com",
+        "style-src 'self' https://fonts.googleapis.com",
+        `script-src 'self' https://www.googletagmanager.com${hashes.length ? ` ${hashes.join(" ")}` : ""}`,
+        "connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com",
+        "font-src 'self' https://fonts.gstatic.com",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+      ].join("; "),
+    );
+  }
+  return cspCache;
+}
+
 app.use("*", async (c, next) => {
   await next();
-  c.header("X-Content-Type-Options", "nosniff");
-  c.header("X-Frame-Options", "DENY");
-  c.header("Referrer-Policy", "no-referrer");
-  // Nuxt はインラインペイロード (script/style) を出すため unsafe-inline は残す
-  c.header(
-    "Content-Security-Policy",
-    "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-  );
+  c.header("Content-Security-Policy", await csp());
   // キャッシュ戦略: ハッシュ付き静的資産は長期、HTMLは都度再検証、APIは不可
   const path = c.req.path;
   if (path.startsWith("/_nuxt/")) {
@@ -251,6 +292,8 @@ const IMG_HOSTS = [
   "hypnohub.net",
   "aibooru.online",
   "mobius.social",
+  // X (Twitter) のアバター (fxtwitter API が pbs.twimg.com のURLを返す)
+  "twimg.com",
 ];
 const allowedImgHost = (hostname: string) =>
   IMG_HOSTS.some((h) => hostname === h || hostname.endsWith(`.${h}`));
