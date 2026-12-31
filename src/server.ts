@@ -48,8 +48,9 @@ function csp(): Promise<string> {
         // 画像は基本 /api/img プロキシ経由。例外は未収録サイトのfavicon (Googleのfaviconサービスを直読み)
         "img-src 'self' https://www.google.com",
         "style-src 'self' https://fonts.googleapis.com",
-        `script-src 'self' https://www.googletagmanager.com${hashes.length ? ` ${hashes.join(" ")}` : ""}`,
-        "connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com",
+        // Cloudflareが自動注入するWeb Analyticsビーコン (SRI付き) を許可
+        `script-src 'self' https://www.googletagmanager.com https://static.cloudflareinsights.com${hashes.length ? ` ${hashes.join(" ")}` : ""}`,
+        "connect-src 'self' https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://cloudflareinsights.com",
         "font-src 'self' https://fonts.gstatic.com",
         "object-src 'none'",
         "base-uri 'none'",
